@@ -1,5 +1,12 @@
 # Macroroni
 
+## v1.8.0 (2026-11-29)
+
+- Talents from your other spec stay in your macros. Macroroni remembers every class spell each character learns, so after a spec swap a spell you no longer have, such as Swiftmend, is still listed on the page and its Shift, Ctrl, Alt, form, condition and help/harm picks stay in the macros that cast it. A macro's text is the same in both specs, so it works as soon as you swap back.
+- The other spec's spells keep their ranks, so a picked rank stays picked, and their own macros keep their names on your action bars.
+- They show greyed out with "Other spec" on the page. Log in with, or swap to, each spec once so Macroroni learns its talents.
+- In the spec without the talent, the part of a macro that casts it fails like any spell you don't have: e.g. holding Shift for Swiftmend does nothing, while the macro's other casts work.
+
 ## v1.7.0 (2026-11-19)
 
 - Added an Equip Set menu to each spell macro's right-click menu, listing the sets saved in the Equipment Manager. None, the default, leaves your gear alone; picking a set adds an /equipset line right before the cast, e.g. a Bear Form macro that also puts on your tank set.

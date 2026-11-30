@@ -834,6 +834,9 @@ local function showTooltip(button)
     end
     if macro.unlearned then
         GameTooltip:AddLine("Not learned yet.", 1, 0.1, 0.1, true)
+    elseif macro.otherSpec then
+        GameTooltip:AddLine("Learned in your other spec: macros keep casting it, so they work after a spec swap.",
+            1, 0.82, 0, true)
     elseif button.glow:IsShown() then
         GameTooltip:AddLine("Not on your action bars.", 0.5, 0.5, 0.5, true)
     end
@@ -959,7 +962,8 @@ function setMacro(button, macro, bars)
     updateGlow(button, bars or smb.scanActionBars())
     local customIcon = smb.customIcon(macro)
     button.icon:SetTexture(customIcon and smb.iconTexture(customIcon) or macro.icon)
-    button.icon:SetDesaturated(macro.unlearned == true)
+    -- an unlearned spell, or one learned in the other spec, is greyed out: it can't be cast now
+    button.icon:SetDesaturated(macro.unlearned == true or macro.otherSpec == true)
     local frameAtlas = macro.unlearned and ATLAS_FRAME_INACTIVE or ATLAS_FRAME
     if hasAtlas(frameAtlas) then button.border:SetAtlas(frameAtlas, false) end
     button.name:SetText(macro.name)
@@ -968,6 +972,9 @@ function setMacro(button, macro, bars)
         button.subText:SetTextColor(unpack(INK_COLOR))
     elseif macro.equipment then
         button.subText:SetText(macro.slotLabel)
+        button.subText:SetTextColor(unpack(INK_COLOR))
+    elseif macro.otherSpec then -- before the rest: it explains why the macro does nothing in this spec
+        button.subText:SetText("Other spec")
         button.subText:SetTextColor(unpack(INK_COLOR))
     elseif smb.customBody(macro) then
         button.subText:SetText("Edited")

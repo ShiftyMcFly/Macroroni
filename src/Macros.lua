@@ -2027,6 +2027,29 @@ end
 
 local isPlayerSpell = IsPlayerSpell or IsSpellKnown
 
+-- The class spells this character has learned, in either spec, by name: {id = a spell id, ranks = {[rank] =
+-- true}}, kept in MacroroniCharDB.learnedSpells. A talent of the other spec (with dual specs) isn't in the
+-- spellbook, but stays listed here: such a spell is listed on the page as an other-spec macro (see
+-- smb.collectMacros), and the macros that cast it keep their clauses, so their text is the same in both specs.
+local function rememberedSpells()
+    MacroroniCharDB = MacroroniCharDB or {}
+    MacroroniCharDB.learnedSpells = MacroroniCharDB.learnedSpells or {}
+    return MacroroniCharDB.learnedSpells
+end
+
+-- Adds the spellbook's class spells to the remembered ones, and returns the names in the spellbook.
+local function rememberLearnedSpells()
+    local remembered, inBook = rememberedSpells(), {}
+    forEachSpellInLines(2, nil, function(name, _, id)
+        if not (name and id) then return end
+        inBook[name] = true
+        local entry = remembered[name] or {ranks = {}}
+        entry.id = id
+        remembered[name] = entry
+    end)
+    return inBook
+end
+
 -- The ranks this character has trained of each spell, by name, as sorted lists of rank numbers, from the
 -- spellbook (which lists each rank) and the trainer spells (Data/ and Trainer.lua), each id checked as known.
 -- Built when first asked for after smb.collectMacros starts over, so it follows what is trained.
@@ -2045,6 +2068,16 @@ local function buildTrainedRanks()
     for _, list in ipairs({smb.trainerSpells[select(2, UnitClass("player"))] or {}, smb.recordedTrainerSpells()}) do
         for _, spell in ipairs(list) do
             if isPlayerSpell(spell.id) then consider(spellName(spell.id), spell.id) end
+        end
+    end
+    -- a spell in the spellbook adds its trained ranks to the remembered ones; a remembered spell that isn't
+    -- (the other spec's talent) keeps the ranks it had
+    local remembered, inBook = rememberedSpells(), rememberLearnedSpells()
+    for name, entry in pairs(remembered) do
+        if inBook[name] then
+            for rank in pairs(found[name] or NO_SLOTS) do entry.ranks[rank] = true end
+        elseif next(entry.ranks) then
+            found[name] = entry.ranks
         end
     end
     trainedRanks = {}
@@ -2188,8 +2221,9 @@ function smb.collectMacros()
     -- unlearned one takes only free names (see freeMacroName), so it never shares a WoW macro with a learned
     -- or custom one; learned ones are
     -- sorted out together afterwards (see resolveNameClashes).
-    local function add(name, icon, unlearned, id)
+    local function add(name, icon, unlearned, id, otherSpec)
         local macro = makeMacro(name, icon, unlearned, id)
+        macro.otherSpec = otherSpec
         local group = {macro}
         if smb.isOptionOn(macro, "enemyPlayer") then group[#group + 1] = makeEnemyPlayerMacro(macro) end
         local mine = variants()
@@ -2217,6 +2251,18 @@ function smb.collectMacros()
             add(name, icon, nil, id)
         end
     end)
+    -- the spells learned in the other spec, listed like learned ones, under their usual macro names
+    local otherSpec = {}
+    rememberLearnedSpells()
+    for name in pairs(rememberedSpells()) do
+        if not seen[name] then otherSpec[#otherSpec + 1] = name end
+    end
+    table.sort(otherSpec)
+    for _, name in ipairs(otherSpec) do
+        local id = rememberedSpells()[name].id
+        seen[name] = true
+        add(name, C_Spell.GetSpellTexture(id), nil, id, true)
+    end
     resolveNameClashes(smb.macros)
     for _, macro in ipairs(smb.macros) do taken[macro.macroName] = true end
     addCustomMacros(taken)
@@ -2383,6 +2429,7 @@ do
         pending = true
         C_Timer.After(0, function()
             pending = false
+            rememberLearnedSpells()
             updateBuiltMacros()
         end)
     end)
