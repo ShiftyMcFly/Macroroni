@@ -1213,6 +1213,47 @@ function smb.refreshPage()
     end
 end
 
+local CLEAN_UP_POPUP = "MACRORONI_CLEAN_UP_MACROS"
+local CLEAN_UP_LISTED = 40 -- names shown in the popup; the rest are counted
+
+StaticPopupDialogs[CLEAN_UP_POPUP] = {
+    text = "%s",
+    button1 = DELETE,
+    button2 = CANCEL,
+    OnAccept = function(_, data)
+        smb.deleteMacros(data.names)
+        refresh(data.page)
+    end,
+    showAlert = true,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+}
+
+-- The settings menu's Clean Up Macros: lists the addon's macros on neither spec's action bars and asks before
+-- deleting them. The page makes a deleted one again when its spell is next dragged out.
+local function cleanUpMacros(page)
+    refresh(page) -- builds and syncs the page macros, which smb.unusedMacros compares against
+    local names, reason = smb.unusedMacros()
+    if not names then
+        local message = reason == "combat" and ERR_NOT_IN_COMBAT
+            or addonName .. ": swap to your other spec once so Macroroni can see its action bars, then clean up."
+        UIErrorsFrame:AddMessage(message, 1, 0.1, 0.1)
+        return
+    end
+    if #names == 0 then
+        UIErrorsFrame:AddMessage(addonName .. ": no unused macros to clean up.", 1, 0.82, 0)
+        return
+    end
+    local listed = {}
+    for i = 1, math.min(#names, CLEAN_UP_LISTED) do listed[i] = names[i] end
+    local list = table.concat(listed, ", ")
+    if #names > CLEAN_UP_LISTED then list = list .. " and " .. (#names - CLEAN_UP_LISTED) .. " more" end
+    StaticPopup_Show(CLEAN_UP_POPUP, "Delete " .. #names .. " Macroroni macro"
+        .. (#names == 1 and " that is" or "s that are") .. " on neither spec's action bars?\n\n" .. list
+        .. "\n\nDragging a spell out of the page makes its macro again.", nil, {names = names, page = page})
+end
+
 local function buildPage(page)
     builtPage = page
     page.headers = framePool(function() return createHeader(page) end)
@@ -1257,6 +1298,7 @@ local function buildPage(page)
             smb.setCountSpellsOnBars(not smb.countsSpellsOnBars())
             layout(page)
         end)
+        rootDescription:CreateButton("Clean Up Macros...", function() cleanUpMacros(page) end)
         rootDescription:CreateDivider()
         rootDescription:CreateTitle("Global Macro Settings")
         rootDescription:CreateCheckbox("Clear dead target before spell cast", smb.clearsDeadByDefault, function()

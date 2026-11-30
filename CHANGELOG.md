@@ -1,5 +1,13 @@
 # Macroroni
 
+## v1.9.0 (2026-11-30)
+
+- New macros go in your character's own macro tab, which on WoW Forever holds 30, up from the 18 Macroroni assumed. Only once it is full do they go in General. Equipment macros now go there too, so each character has its own.
+- Macroroni now records the macros on each spec's action bars, for each character.
+- Added Clean Up Macros... to the page's settings menu. It deletes the Macroroni macros that are on neither spec's action bars, after listing them and asking. It spares hand-made or hand-edited macros and General macros another character uses. With dual spec, it waits until you have played each spec once since this version. Dragging a spell out of the page makes its macro again.
+- The login cleanup for a full General tab now makes again the macros from both specs' bars, not just the active spec's. Each spec's go back on its bars, the other spec's the next time you swap to it.
+- Macros already in the General tab stay there. Clean Up Macros removes the unused ones, and new macros go in the character tab.
+
 ## v1.8.0 (2026-11-29)
 
 - Talents from your other spec stay in your macros. Macroroni remembers every class spell each character learns, so after a spec swap a spell you no longer have, such as Swiftmend, is still listed on the page and its Shift, Ctrl, Alt, form, condition and help/harm picks stay in the macros that cast it. A macro's text is the same in both specs, so it works as soon as you swap back.

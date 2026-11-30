@@ -1,8 +1,9 @@
 local addonName, smb = ...
 
 -- Keeps the addon's general macros from piling up in every character's General tab: while playing, it records
--- the ones on this character's action bars, and a fresh login (not a /reload) that finds the General tab full
--- clears them all and puts this character's back (Macros.lua). Also owns the "macros full" popup.
+-- the macros on each spec's action bars, and a fresh login (not a /reload) that finds the General tab full
+-- clears them all and puts this character's back (Macros.lua). After a spec swap it puts back that spec's.
+-- Also owns the "macros full" popup.
 
 -- The popup: built on first use, a plain dialog so it can carry a "Don't show this again" box.
 local popup
@@ -13,7 +14,7 @@ end
 
 local function buildPopup()
     local frame = CreateFrame("Frame", "MacroroniMacrosFullPopup", UIParent, "BackdropTemplate")
-    frame:SetSize(340, 130)
+    frame:SetSize(340, 145)
     frame:SetPoint("TOP", 0, -135)
     frame:SetFrameStrata("DIALOG")
     frame:SetToplevel(true)
@@ -51,12 +52,11 @@ local function buildPopup()
 end
 
 -- Shows the popup telling the player there is no free macro slot, unless they ticked "Don't show this again".
--- Equipment macros only fit in General, so for them only that tab is full.
-function smb.showMacrosFull(equipment)
+function smb.showMacrosFull()
     if hidesPopup() then return end
     popup = popup or buildPopup()
-    popup.text:SetText(addonName .. ": " .. (equipment and "the General macro tab is full."
-        or "both macro tabs are full.") .. " Delete some macros to make room.")
+    popup.text:SetText(addonName .. ": both macro tabs are full. Delete some macros, or use Clean Up Macros"
+        .. " in the page's settings, to make room.")
     popup.check:SetChecked(false)
     popup:Show()
 end
@@ -64,22 +64,29 @@ end
 local frame = CreateFrame("Frame")
 
 -- Re-records the bars once per burst of changes (placing a macro fires several events).
-local recordPending = false
+local recording, recordPending = false, false
 local function scheduleRecord()
     if recordPending then return end
     recordPending = true
     C_Timer.After(0, function()
         recordPending = false
-        smb.recordGeneralMacros()
+        if recording then smb.recordBars() end
     end)
 end
 
 -- Starts keeping the record up to date. Only after the login reset: before it, the bars still hold the
 -- last session's macros (or none yet), and recording them would overwrite the record the reset restores from.
 local function startRecording()
+    recording = true
     frame:RegisterEvent("ACTIONBAR_SLOT_CHANGED")
     frame:RegisterEvent("UPDATE_MACROS")
     scheduleRecord()
+end
+
+local function stopRecording()
+    recording = false
+    frame:UnregisterEvent("ACTIONBAR_SLOT_CHANGED")
+    frame:UnregisterEvent("UPDATE_MACROS")
 end
 
 local RESTORE_DELAY = 1 -- seconds; a just created macro may not be ready to pick up at once
@@ -115,10 +122,27 @@ local function reset()
     C_Timer.After(RESTORE_DELAY, restore)
 end
 
+local SWAP_DELAY = 1 -- seconds for the swapped-in spec's action bars to load
+
+-- A spec swap: undoes a record that may have caught the new bars under the old spec, then puts back the
+-- swapped-in spec's General macros that a login cleanup made again, and records its bars.
+local function specSwapped()
+    if not recording then return end -- still in the login cleanup, which records once done
+    stopRecording()
+    smb.undoRecordBeforeSpecSwap()
+    C_Timer.After(SWAP_DELAY, function()
+        tries = 0
+        restore()
+    end)
+end
+
 frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+pcall(frame.RegisterEvent, frame, "ACTIVE_TALENT_GROUP_CHANGED") -- missing without dual spec
 frame:SetScript("OnEvent", function(self, event, isInitialLogin, isReloadingUi)
     if event == "ACTIONBAR_SLOT_CHANGED" or event == "UPDATE_MACROS" then
         scheduleRecord()
+    elseif event == "ACTIVE_TALENT_GROUP_CHANGED" then
+        specSwapped()
     elseif event == "PLAYER_REGEN_ENABLED" then
         self:UnregisterEvent("PLAYER_REGEN_ENABLED")
         local step = afterCombat

@@ -10,9 +10,12 @@ local MAX_MACRO_BODY = 255
 local ENEMY_SUFFIX = " @E" -- ends an enemy player copy's WoW macro name, keeping it apart from the spell's own
 
 -- MAX_CHARACTER_MACROS and MAX_ACCOUNT_MACROS come from the load-on-demand Blizzard_MacroUI, so they
--- are nil until the macro window has been opened once.
+-- are nil until the macro window has been opened once. WoW Forever allows 30 character macros, more than
+-- the 18 Classic's macro window may still name, so 30 is the least taken.
+local CHARACTER_MACROS = 30
+
 local function maxCharacterMacros()
-    return MAX_CHARACTER_MACROS or 18
+    return math.max(MAX_CHARACTER_MACROS or 0, CHARACTER_MACROS)
 end
 
 local function maxAccountMacros()
@@ -2348,25 +2351,23 @@ local function generalMacros()
     return accountSettings("generalMacros")
 end
 
--- Creates a WoW macro: character specific, or general once those slots are full. Equipment macros are always
--- general. Returns its index, or nil when no slot is free (see reportMacrosFull).
-local function createMacro(name, icon, body, equipment)
+-- Creates a WoW macro: character specific, or general once those slots are full. Equipment macros too, so
+-- each character has its own. Returns its index, or nil when no slot is free (see reportMacrosFull).
+local function createMacro(name, icon, body)
     local numAccount, numCharacter = GetNumMacros()
-    local perCharacter = not equipment and numCharacter < maxCharacterMacros()
+    local perCharacter = numCharacter < maxCharacterMacros()
     if not perCharacter and numAccount >= maxAccountMacros() then return nil end
     if not perCharacter then generalMacros()[name] = true end
     return CreateMacro(name, icon, body, perCharacter)
 end
 
 -- Tells the player createMacro found no free slot: an error line, and the popup unless they turned it off.
-local function reportMacrosFull(equipment)
-    UIErrorsFrame:AddMessage(addonName .. ": no free " .. (equipment and "general " or "")
-        .. "macro slots.", 1, 0.1, 0.1)
-    if smb.showMacrosFull then smb.showMacrosFull(equipment) end
+local function reportMacrosFull()
+    UIErrorsFrame:AddMessage(addonName .. ": no free macro slots.", 1, 0.1, 0.1)
+    if smb.showMacrosFull then smb.showMacrosFull() end
 end
 
--- Creates the macro on first use, then puts it on the cursor so it can be dropped on an action bar. Equipment
--- macros are always general: their body names only the slot, so every character shares them.
+-- Creates the macro on first use, then puts it on the cursor so it can be dropped on an action bar.
 function smb.pickupMacro(macro)
     if InCombatLockdown() then
         UIErrorsFrame:AddMessage(ERR_NOT_IN_COMBAT, 1, 0.1, 0.1)
@@ -2379,9 +2380,9 @@ function smb.pickupMacro(macro)
     end
     local index = GetMacroIndexByName(macro.macroName)
     if index == 0 then
-        index = createMacro(macro.macroName, macro.macroIcon, macro.body, macro.equipment)
+        index = createMacro(macro.macroName, macro.macroIcon, macro.body)
         if not index then
-            reportMacrosFull(macro.equipment)
+            reportMacrosFull()
             return
         end
     elseif macro.custom then
@@ -2474,31 +2475,64 @@ local function ensureMacros()
     if #smb.macros == 0 then smb.collectMacros() end
 end
 
--- Saves which of the addon's general macros are on this character's action bars, and where, to
--- MacroroniCharDB.generalMacros ({[name] = {icon, body, equipment, slots}}), so smb.resetGeneralMacros
--- can put them back at the next login. Run while playing, whenever the bars or macros change: by logout the
--- action bars may already be gone.
-function smb.recordGeneralMacros()
-    ensureMacros()
-    local numAccount = GetNumMacros()
-    local recorded = {}
-    for slot = 1, MAX_ACTION_SLOTS do
-        local actionType, id, subType = GetActionInfo(slot)
-        local name = actionType == "macro" and (GetActionText(slot) or (subType ~= "spell" and GetMacroInfo(id)))
-        local index = name and GetMacroIndexByName(name) or 0 -- general indices come first
-        if recorded[name] then
-            local slots = recorded[name].slots
-            slots[#slots + 1] = slot
-        elseif index ~= 0 and index <= numAccount then
-            local isAddon, equipment = isAddonGeneralMacro(index)
-            if isAddon then
-                local _, icon, body = GetMacroInfo(index)
-                recorded[name] = {icon = icon, body = body, equipment = equipment or nil, slots = {slot}}
+-- Dual spec: each spec has its own action bars, and only the active spec's can be read. Without dual spec, or
+-- the API for it, there is one.
+local function activeSpec()
+    if GetActiveTalentGroup then return GetActiveTalentGroup() or 1 end
+    local info = C_SpecializationInfo
+    if info and info.GetActiveSpecGroup then return info.GetActiveSpecGroup() or 1 end
+    return 1
+end
+
+local function numSpecs()
+    if GetNumTalentGroups then return GetNumTalentGroups() or 1 end
+    local info = C_SpecializationInfo
+    if info and info.GetNumSpecGroups then return info.GetNumSpecGroups() or 1 end
+    return 1
+end
+
+-- Every character's action bar macros, by spec: MacroroniDB.barMacros[character GUID][spec] = {[name] = true}.
+-- Account wide, so a character can tell which General macros another one still uses. Keyed by GUID: on WoW
+-- Forever the realm name can be blank, so names alone can't tell characters apart.
+local function characterKey()
+    return UnitGUID("player") or ("Player-" .. (UnitName("player") or "") .. "-" .. (GetRealmName() or ""))
+end
+
+local function barRecords()
+    MacroroniDB = MacroroniDB or {}
+    local records = MacroroniDB.barMacros or {}
+    MacroroniDB.barMacros = records
+    for key in pairs(records) do
+        if not key:find("^Player%-") then records[key] = nil end -- an early v1.9.0 test's name keys
+    end
+    return records
+end
+
+local function myBarRecord()
+    local records, key = barRecords(), characterKey()
+    records[key] = records[key] or {}
+    return records[key]
+end
+
+-- Whether a macro of this name is on either of this character's specs' bars, as last recorded.
+local function onMyBars(name)
+    for _, names in pairs(myBarRecord()) do
+        if type(names) == "table" and names[name] then return true end
+    end
+    return false
+end
+
+-- Whether another character had a macro of this name on its bars when it last played.
+local function onOtherCharactersBars(name)
+    local me = characterKey()
+    for key, specs in pairs(barRecords()) do
+        if key ~= me and type(specs) == "table" then
+            for _, names in pairs(specs) do
+                if type(names) == "table" and names[name] then return true end
             end
         end
     end
-    MacroroniCharDB = MacroroniCharDB or {}
-    MacroroniCharDB.generalMacros = recorded
+    return false
 end
 
 -- The name of the macro in an action slot, or nil when the slot holds no macro (or one that no longer exists).
@@ -2511,9 +2545,92 @@ local function slotMacro(slot)
     return name, true
 end
 
--- Called at login: deletes the addon's general macros (any character's), so another character's overflow
--- does not clutter this one's General tab, then recreates the ones this character had on its action bars (in
--- the character tab when there is room). smb.restoreGeneralMacroSlots puts them back on the bars after.
+-- The action slots a general macro record ({icon, body, equipment, specSlots = {[spec] = slots}}) has for a
+-- spec. Records from before v1.9.0 have one slots list, from whichever spec was active.
+local function recordedSlots(saved, spec)
+    if saved.specSlots then return saved.specSlots[spec] or {} end
+    return saved.slots or {}
+end
+
+-- The icon to make a macro again with: its page macro's, so a question mark icon stays one (GetMacroInfo gives
+-- such a macro's spell icon), else the recorded one.
+local function iconFor(name, recordedIcon)
+    for _, macro in ipairs(smb.macros) do
+        if macro.macroName == name then return macro.macroIcon end
+    end
+    return recordedIcon or ICON_QUESTION_MARK
+end
+
+local lastRecord -- what the last smb.recordBars replaced, for smb.undoRecordBeforeSpecSwap
+local SWAP_WINDOW = 3 -- seconds
+
+-- Saves the macros on the active spec's action bars to the account's bar record, and which of the addon's
+-- general macros are there, and where, to MacroroniCharDB.generalMacros ({[name] = {icon, body, equipment,
+-- specSlots}}), so the login cleanup can put them back. The other spec's entries are kept; general entries
+-- whose macro was deleted are dropped. Run while playing, whenever the bars or macros change: by logout the
+-- action bars may already be gone.
+function smb.recordBars()
+    ensureMacros()
+    local spec, numAccount = activeSpec(), GetNumMacros()
+    local names, scanned = {}, {}
+    for slot = 1, MAX_ACTION_SLOTS do
+        local name = slotMacro(slot)
+        if name then
+            names[name] = true
+            local index = GetMacroIndexByName(name) -- general indices come first
+            if scanned[name] then
+                local slots = scanned[name].slots
+                slots[#slots + 1] = slot
+            elseif index <= numAccount then
+                local isAddon, equipment = isAddonGeneralMacro(index)
+                if isAddon then
+                    local _, icon, body = GetMacroInfo(index)
+                    scanned[name] = {icon = icon, body = body, equipment = equipment or nil, slots = {slot}}
+                end
+            end
+        end
+    end
+
+    MacroroniCharDB = MacroroniCharDB or {}
+    local old = MacroroniCharDB.generalMacros or {}
+    local general = {}
+    for name, saved in pairs(old) do
+        local specSlots = {}
+        for s, slots in pairs(saved.specSlots or {}) do
+            if s ~= spec then specSlots[s] = slots end
+        end
+        if next(specSlots) and GetMacroIndexByName(name) ~= 0 then
+            general[name] = {icon = saved.icon, body = saved.body, equipment = saved.equipment, specSlots = specSlots}
+        end
+    end
+    for name, entry in pairs(scanned) do
+        local merged = general[name] or {specSlots = {}}
+        merged.icon, merged.body, merged.equipment = entry.icon, entry.body, entry.equipment
+        merged.specSlots[spec] = entry.slots
+        general[name] = merged
+    end
+
+    local bars = myBarRecord()
+    lastRecord = {spec = spec, time = GetTime(), bars = bars[spec], general = old}
+    bars[spec] = names
+    MacroroniCharDB.generalMacros = general
+end
+
+-- A spec swap changes the action bars and the active spec in an order that can't be relied on, so a record
+-- made just before the swap was seen may hold the new spec's bars under the old spec. Puts back what it
+-- replaced. Called as the swap is seen, before recording again.
+function smb.undoRecordBeforeSpecSwap()
+    if lastRecord and lastRecord.spec ~= activeSpec() and GetTime() - lastRecord.time < SWAP_WINDOW then
+        myBarRecord()[lastRecord.spec] = lastRecord.bars
+        MacroroniCharDB.generalMacros = lastRecord.general
+    end
+    lastRecord = nil
+end
+
+-- Called at login when the General tab is full: deletes the addon's general macros (any character's), so
+-- another character's overflow does not clutter this one's General tab, then makes again the ones on either
+-- of this character's specs' bars (in the character tab when there is room). smb.restoreGeneralMacroSlots
+-- puts them back on the bars after.
 function smb.resetGeneralMacros()
     if InCombatLockdown() then return end
     ensureMacros()
@@ -2523,26 +2640,28 @@ function smb.resetGeneralMacros()
     wipe(generalMacros())
 
     local recorded = MacroroniCharDB and MacroroniCharDB.generalMacros or {}
-    local full, fullEquipment = false, false
+    local full = false
     for name, saved in pairs(recorded) do
-        if GetMacroIndexByName(name) == 0 and not createMacro(name, saved.icon, saved.body, saved.equipment) then
-            full, fullEquipment = true, fullEquipment or saved.equipment == true
+        if GetMacroIndexByName(name) == 0 and not createMacro(name, iconFor(name, saved.icon), saved.body) then
+            full = true
         end
     end
-    if full then reportMacrosFull(fullEquipment) end -- once, not for each macro left out
+    if full then reportMacrosFull() end -- once, not for each macro left out
 end
 
--- Puts the macros smb.resetGeneralMacros recreated back in their recorded action slots: the empty ones, and the
--- ones still pointing at the deleted macro, never one holding something else. A just created macro may not
--- be ready to pick up yet, so this is retried until it returns true: every slot holds its macro (or can't).
+-- Puts the macros the login cleanup made again back in the active spec's recorded action slots: the empty
+-- ones, and the ones still pointing at a deleted macro, never one holding something else. Also run after a
+-- spec swap, for the other spec's slots. A just created macro may not be ready to pick up yet, so this is
+-- retried until it returns true: every slot holds its macro (or can't).
 function smb.restoreGeneralMacroSlots()
     if InCombatLockdown() then return false end
     local recorded = MacroroniCharDB and MacroroniCharDB.generalMacros or {}
+    local spec = activeSpec()
     local done = true
     for name, saved in pairs(recorded) do
         local index = GetMacroIndexByName(name)
         if index ~= 0 then
-            for _, slot in ipairs(saved.slots) do
+            for _, slot in ipairs(recordedSlots(saved, spec)) do
                 local current, occupied = slotMacro(slot)
                 if current ~= name and not occupied then
                     PickupMacro(index)
@@ -2930,6 +3049,48 @@ function smb.deleteMacroNamed(name)
     local index = GetMacroIndexByName(name)
     if index ~= 0 then DeleteMacro(index) end
     generalMacros()[name] = nil
+end
+
+-- The macros the Clean Up Macros button would delete: the addon's macros on neither of this character's specs'
+-- action bars, by WoW macro name, sorted. A character macro counts as the addon's when it has a page macro's
+-- name and text, so a hand-made or hand-edited one is spared; a General one as in isAddonGeneralMacro, sparing
+-- those another character has on its bars. Returns nil and a reason when it can't tell: "combat", or "spec"
+-- until each spec's bars have been recorded. Needs the page macros built and synced (smb.refreshPage).
+function smb.unusedMacros()
+    if InCombatLockdown() then return nil, "combat" end
+    smb.recordBars()
+    local bars = myBarRecord()
+    for spec = 1, numSpecs() do
+        if not bars[spec] then return nil, "spec" end
+    end
+    local pageMacros = {}
+    for _, macro in ipairs(smb.macros) do pageMacros[macro.macroName] = macro end
+    local unused, seen = {}, {}
+    local function consider(index, general)
+        local name, _, body = GetMacroInfo(index)
+        if not name or seen[name] or onMyBars(name) then return end
+        local addon
+        if general then
+            addon = isAddonGeneralMacro(index) and not onOtherCharactersBars(name)
+        else
+            addon = pageMacros[name] ~= nil and pageMacros[name].body == body
+        end
+        if addon then
+            seen[name] = true
+            unused[#unused + 1] = name
+        end
+    end
+    local numAccount, numCharacter = GetNumMacros()
+    for index = 1, numAccount do consider(index, true) end
+    for index = maxAccountMacros() + 1, maxAccountMacros() + numCharacter do consider(index, false) end
+    table.sort(unused)
+    return unused
+end
+
+-- Deletes the macros smb.unusedMacros listed. Out of combat.
+function smb.deleteMacros(names)
+    if InCombatLockdown() then return end
+    for _, name in ipairs(names) do smb.deleteMacroNamed(name) end
 end
 
 -- A spell's copy turned on by a COPY_OPTIONS key ("enemyPlayer"), from smb.macros, or nil.
