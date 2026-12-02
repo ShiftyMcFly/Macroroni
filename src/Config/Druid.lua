@@ -160,6 +160,35 @@ smb.classConfigs.DRUID = {
     },
 
     custom = {
+        -- shifts back to caster form from any form; the forms' "Stay In Form On Recast" casts no longer do. Its
+        -- right-click menu picks a form to shift into first from caster form, breaking snares: one press
+        -- shifts in, the next shifts out. The /cast comes first: shifting in takes effect a moment later, so the
+        -- /cancelform [form] after it doesn't see the new form on the same press
+        { name = "No Form", category = "Forms", icon = "Interface\\Icons\\Spell_Nature_WispSplode",
+          choice = { title = "Shift In From Caster Form",
+                     choices = { "None", "Travel Form (Cat indoors)", "Cat Form", "Bear Form" } },
+          body = function(pick)
+              local cat = smb.formSlot("Cat Form") and "Cat Form"
+              local travel = smb.formSlot("Travel Form") and "Travel Form"
+              local bear = smb.formSlot("Dire Bear Form") and "Dire Bear Form"
+                  or smb.formSlot("Bear Form") and "Bear Form"
+              local cast
+              if pick == "Travel Form (Cat indoors)" then
+                  if travel and cat then
+                      cast = "[noform,indoors] Cat Form; [noform] Travel Form"
+                  elseif travel or cat then
+                      cast = "[noform] " .. (travel or cat)
+                  end
+              elseif pick == "Cat Form" and cat then
+                  cast = "[noform] Cat Form"
+              elseif pick == "Bear Form" and bear then
+                  cast = "[noform] " .. bear
+              end
+              if not cast then return "/cancelform" end
+              return "#showtooltip\n/cast " .. cast .. "\n/cancelform [form]"
+          end,
+          description = "Shifts you out of any form, back to caster form. Right-click to pick a form it shifts"
+              .. " you into from caster form, breaking snares, so pressing it twice shifts in and back out." },
         -- built from the forms learned, so its form number follows the stance bar: Aquatic Form while swimming,
         -- else Travel Form, or Cat Form indoors or until Travel Form is learned, then Dash once in Cat Form (when
         -- learned). A bare #showtooltip, so the button shows the spell it would cast

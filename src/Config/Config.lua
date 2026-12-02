@@ -112,8 +112,9 @@ local _, smb = ...
 --   Warriors for stances, e.g. { name = "Defensive", spells = { "Defensive Stance" } }: a spell that needs
 --   a stance (see stances above) is only offered in a stance it can be cast in, so Battle offers no
 --   Whirlwind. For Druids, every shapeshift spell on your stance bar (Moonkin Form too) also offers "Stay In
---   Form On Recast" (right-click a macro): the cast gets a [noform:n] condition, so pressing it again while
---   in that form does nothing instead of shifting you out, and you can spam the button.
+--   Form On Recast" (right-click a macro): the macro casts "!<form>", so pressing it again while in that form
+--   shifts you into it again, breaking snares, instead of shifting you out. Druids also get a No Form macro
+--   in the Forms section (see custom in Druid.lua) to shift out.
 --
 -- Pet attack is not set here: Hunters and Warlocks get it automatically. Every mouseoverEnemy spell then
 --   offers "Pet Attack" in its Before Casting and After Casting menus (right-click a macro): the macro
@@ -140,8 +141,8 @@ local _, smb = ...
 --   Tick several to stack them: the macro uses each one, in the order you ticked them, on that side of the
 --   cast. The macro uses the slot, not the item, so it keeps working when you swap a trinket.
 --
---   Both menus also list your race's racials from smb.racials below, once learned, e.g. Blood Fury for
---   Orcs: ticked, the macro casts it on that side of the cast. The offGcd spells above are listed the same way.
+--   Both menus also list your race's racials from smb.racials below, once learned, e.g. War Stomp for
+--   Tauren: ticked, the macro casts it on that side of the cast. The offGcd spells above are listed the same way.
 --
 --   An Equipment section macro's right-click menu lists "Stop Attacking" and "Stop Casting" under a
 --   "Before Using" heading: ticked, the macro starts with /stopattack or /stopcasting before using the item. They are per slot and
@@ -180,18 +181,29 @@ local _, smb = ...
 --   body can also be a function returning the text, and optionally the spell whose icon and tooltip the page
 --   shows; it can call smb.formSlot(name) (a learned form's stance bar slot, or nil) and smb.knowsSpell(name).
 --   Such a macro is rebuilt whenever spells or forms change (see Smart Travel in Druid.lua).
+--   choice (optional, with a body function): { title = "...", choices = { "A", "B", ... }, default = "A" }
+--   gives the macro a right-click menu picking one of choices (default: the first), which is passed to the
+--   body function, e.g. No Form's form to shift into in Druid.lua. The pick is saved per character.
 --   Editing a body updates the WoW macro the next time the page opens. Removing an entry does not delete
 --   the WoW macro: delete it in /macro.
 
 -- Keyed by class file token (the second value of UnitClass), e.g. smb.classConfigs.WARLOCK.
 smb.classConfigs = {}
 
--- Racials offered in every spell macro's Before Casting and After Casting menus, keyed by race file token
--- (the second value of UnitRace, e.g. NightElf, Scourge for Undead). Each is listed only once you've
--- learned it, so a class-specific racial only shows for that class. Add or remove names, then /reload.
+-- Your race's active racials, keyed by race file token (the second value of UnitRace, e.g. NightElf,
+-- Scourge for Undead). Each gets its own macro in a Racials section at the end of the page (a class config
+-- can place them itself with a section named "Racials"), and is offered in every spell macro's Before
+-- Casting and After Casting menus. Each is listed only once you've learned it, so a class-specific racial
+-- only shows for that class. Add or remove names, then /reload.
 smb.racials = {
+    Human = { "Perception" },
+    Dwarf = { "Stoneform", "Find Treasure" },
+    NightElf = { "Shadowmeld", "Elune's Light" },
+    Gnome = { "Escape Artist", "Eureka!" },
+    Draenei = { "Gift of the Naaru" },
     Orc = { "Blood Fury" },
+    Scourge = { "Will of the Forsaken", "Cannibalize" },
+    Tauren = { "War Stomp" },
     Troll = { "Berserking" },
-    NightElf = { "Elune's Light" },
-    Gnome = { "Eureka!" }
+    BloodElf = { "Arcane Torrent", "Mana Tap" },
 }

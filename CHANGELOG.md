@@ -1,5 +1,15 @@
 # Macroroni
 
+## v1.10.0 (2026-12-02)
+
+- Added a No Form macro to the Druid Forms section. It shifts you out of any form back to caster form (/cancelform).
+- No Form's right-click menu picks a form to shift into from caster form: None (the default), Travel Form (Cat indoors), Cat Form or Bear Form. With one picked, a press in caster form shifts into it, breaking snares, and the next press shifts back out, e.g. "/cast [noform,indoors] Cat Form; [noform] Travel Form" then "/cancelform [form]". It uses Cat Form until Travel Form is learned, and Dire Bear Form once learned. A picked form shows under the macro on the page.
+- Config custom macros can have a choice: a right-click menu whose pick is passed to their body function.
+- A form's Stay In Form On Recast now casts "!<form>", e.g. "/cast !Cat Form", instead of doing nothing in the form. Pressing the button again in that form shifts you into it again, breaking snares. Use No Form to shift out.
+- A form picked on another macro, e.g. Cat Form for Shift, gets the "!" when the form's own macro has Stay In Form On Recast on.
+- Added every race's active racials: Perception, Stoneform, Find Treasure, Shadowmeld, Escape Artist, Gift of the Naaru, Blood Fury, Will of the Forsaken, Cannibalize, War Stomp, Berserking, Arcane Torrent and Mana Tap, alongside the Night Elf and Gnome ones already listed.
+- Each learned racial gets its own macro in a new Racials section at the end of the page, with the usual right-click options. Racials are still offered in every spell macro's Before Casting and After Casting menus, except the racial's own macro.
+
 ## v1.9.0 (2026-11-30)
 
 - New macros go in your character's own macro tab, which on WoW Forever holds 30, up from the 18 Macroroni assumed. Only once it is full do they go in General. Equipment macros now go there too, so each character has its own.

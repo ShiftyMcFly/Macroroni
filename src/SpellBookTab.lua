@@ -25,7 +25,7 @@ local PICK_TITLES = {shift = "Cast While Shift Is Held", ctrl = "Cast While Ctrl
 -- Macros.lua).
 local SPAM_LABELS = {
     nostealth = {"Stay In Stealth On Recast", "Stay stealthed"},
-    noform = {"Stay In Form On Recast", "Stay in form"},
+    ["!form"] = {"Stay In Form On Recast", "Stay in form"},
     nochanneling = {"Don't Recast While Channeling", "No recast"},
     ["!"] = {"Don't Toggle Off On Recast", "Spammable"},
 }
@@ -57,7 +57,7 @@ local function menuOrder(sections, first)
     return ordered
 end
 
--- Every spell macro has a menu; custom macros don't. An enemy player copy's menu has its own
+-- Every spell macro has a menu; custom macros only one for their choice, when they have one. An enemy player copy's menu has its own
 -- options, apart from its spell's. Every spell macro's menu on the page ends with Duplicate Macro (a variant's
 -- also with Delete Macro), and every menu but a variant's with Reset To Default. The menu opens at owner (a page button, or an action
 -- button holding the macro), and calls onChange after every change. Opened from an action button, actionSlot
@@ -71,6 +71,22 @@ local CAST_ON_LABELS = {mouseover = "Mouseover", focus = "Focus", cursor = "Curs
 
 function smb.showMacroMenu(owner, macro, onChange, actionSlot, plainSpell)
     if not smb.hasOptions(macro) then return end
+    -- a custom macro's only menu is its choice (see custom in Config.lua), e.g. No Form's form to shift into
+    if macro.custom then
+        MenuUtil.CreateContextMenu(owner, function(_, rootDescription)
+            rootDescription:CreateTitle(macro.name)
+            rootDescription:CreateTitle(macro.choice.title or "Choose")
+            for _, value in ipairs(macro.choice.choices) do
+                rootDescription:CreateRadio(value, function() return smb.customChoice(macro) == value end,
+                    function()
+                        if InCombatLockdown() then return end -- the macro can't be rewritten in combat
+                        smb.setCustomChoice(macro, value)
+                        onChange()
+                    end)
+            end
+        end)
+        return
+    end
     -- every change goes through here: apply(m) changes macro m's settings. smb.editMacro may hand the change to
     -- a new variant or merge the macro into a matching one, so the menu goes on with the macro it returns (the
     -- getters read macro, so they follow it). False when the change was skipped. A change made everywhere (a
@@ -968,8 +984,16 @@ function setMacro(button, macro, bars)
     if hasAtlas(frameAtlas) then button.border:SetAtlas(frameAtlas, false) end
     button.name:SetText(macro.name)
     if macro.custom then
-        button.subText:SetText("Custom")
-        button.subText:SetTextColor(unpack(INK_COLOR))
+        -- a custom macro's choice, when it isn't the default, e.g. No Form's "Travel Form"
+        local picked = macro.choice and smb.customChoice(macro)
+        local default = macro.choice and (macro.choice.default or macro.choice.choices[1])
+        if picked and picked ~= default then
+            button.subText:SetText(picked)
+            button.subText:SetTextColor(unpack(MOUSEOVER_COLOR))
+        else
+            button.subText:SetText("Custom")
+            button.subText:SetTextColor(unpack(INK_COLOR))
+        end
     elseif macro.equipment then
         button.subText:SetText(macro.slotLabel)
         button.subText:SetTextColor(unpack(INK_COLOR))

@@ -282,6 +282,7 @@ local MELEE_CLASSES = { WARRIOR = true, HUNTER = true, ROGUE = true }
 local HYBRID_CLASSES = { DRUID = true, PALADIN = true, SHAMAN = true }
 
 local config -- the player's class config with its matchers, built on first use
+local RACIALS_SECTION = "Racials"
 
 -- The player's class config (Config/<Class>.lua), with its lists compiled into matchers. Built lazily so
 -- every config file has loaded first.
@@ -290,8 +291,19 @@ local function classConfig()
     local class = select(2, UnitClass("player"))
     local source = smb.classConfigs[class] or {}
     local hasPet = PET_CLASSES[class] == true
+    -- the class's sections, then a Racials section for the race's racials (smb.racials) unless the class
+    -- config places them itself
+    local categories, placesRacials = {}, false
+    for i, category in ipairs(source.categories or {}) do
+        categories[i] = category
+        placesRacials = placesRacials or category.name == RACIALS_SECTION
+    end
+    local racials = smb.racials and smb.racials[select(2, UnitRace("player"))]
+    if racials and not placesRacials then
+        categories[#categories + 1] = {name = RACIALS_SECTION, spells = racials}
+    end
     config = {
-        categories = source.categories or {},
+        categories = categories,
         custom = source.custom or {},
         extraSpells = source.extraSpells or {},
         petAbilities = hasPet and source.petAbilities or {},
@@ -709,18 +721,27 @@ local function forEachSpellInLines(first, last, fn)
     end
 end
 
--- The player's racials from smb.racials (Config.lua) that are learned: in the spellbook's General skill
--- line. In config order.
-function smb.offeredRacials()
+-- The player's racials from smb.racials (Config.lua) that are learned, in the spellbook's General skill
+-- line, as {name, icon, id}, in config order.
+local function learnedRacials()
     local wanted = smb.racials[select(2, UnitRace("player"))]
     if not wanted then return NO_SLOTS end
     local learned = {}
-    forEachSpellInLines(1, 1, function(name) learned[name] = true end)
+    forEachSpellInLines(1, 1, function(name, icon, id)
+        if name then learned[name] = {name = name, icon = icon, id = id} end
+    end)
     local racials = {}
     for _, name in ipairs(wanted) do
-        if learned[name] then racials[#racials + 1] = name end
+        if learned[name] then racials[#racials + 1] = learned[name] end
     end
     return racials
+end
+
+-- The names of the player's learned racials, in config order.
+function smb.offeredRacials()
+    local names = {}
+    for _, racial in ipairs(learnedRacials()) do names[#names + 1] = racial.name end
+    return names
 end
 
 -- Whether a cast line spell can go on a side of a macro's cast: a stance before the cast only when the
@@ -750,7 +771,9 @@ end
 local function castLineSpells(macro)
     local spells = {}
     for _, name in ipairs(smb.offeredOffGcd(macro)) do spells[#spells + 1] = name end
-    for _, racial in ipairs(smb.offeredRacials()) do spells[#spells + 1] = racial end
+    for _, racial in ipairs(smb.offeredRacials()) do
+        if racial ~= macro.name then spells[#spells + 1] = racial end -- a racial's own macro casts it already
+    end
     return spells
 end
 
@@ -1186,6 +1209,7 @@ end
 -- Whether a macro has an options menu: every spell macro does, for stopCast, startAttack, autoShot or petFollow, and every
 -- equipment macro, for equipStopAttack and equipStopCast.
 function smb.hasOptions(macro)
+    if macro.custom then return macro.choice ~= nil end
     return smb.hasCastOptions(macro) or smb.offersStopCast(macro) or smb.offersStartAttack(macro)
         or smb.offersAutoShot(macro)
         or smb.offersUseItems(macro) or macro.equipment == true
@@ -1195,11 +1219,18 @@ end
 -- which starts it but never toggles it off.
 local NO_TOGGLE = "!"
 
--- The name a spell macro's /cast uses: "!<spell>" for a toggle spell with its spam option on, with its picked
--- rank, e.g. "Moonfire(Rank 3)" (see smb.pickedRank). unranked leaves the rank off.
+-- The spam option's value for a Druid form: also cast as "!<form>", which in the form shifts into it again
+-- (breaking snares) instead of shifting out. Unlike a toggle spell, a form picked on another macro follows
+-- its own macro's option rather than always getting the "!".
+local RESHIFT = "!form"
+
+-- The name a spell macro's /cast uses: "!<spell>" for a toggle spell or form with its spam option on, with its
+-- picked rank, e.g. "Moonfire(Rank 3)" (see smb.pickedRank). unranked leaves the rank off.
 function smb.castName(macro, unranked)
     local name = macro.name
-    if macro.spam == NO_TOGGLE and smb.isOptionOn(macro, "spam") then name = NO_TOGGLE .. name end
+    if (macro.spam == NO_TOGGLE or macro.spam == RESHIFT) and smb.isOptionOn(macro, "spam") then
+        name = NO_TOGGLE .. name
+    end
     if unranked then return name end
     return smb.rankedName(name, smb.pickedRank(macro))
 end
@@ -1605,7 +1636,7 @@ local function castBody(macro)
     local rank = smb.rank(macro)
     -- a toggle spell's spam option renames the cast (see smb.castName) rather than adding a condition
     local name = smb.castName(macro)
-    if spam == NO_TOGGLE then spam = nil end
+    if spam == NO_TOGGLE or spam == RESHIFT then spam = nil end
     -- the modifier spells' clauses go first, so a held key wins over the rest; then the In Stealth pick, so a
     -- Druid's Prowl pick wins over its Cat Form one; then the form spells; then the In Combat and Out Of Combat
     -- picks; then the macro's own
@@ -1749,16 +1780,15 @@ smb.macros = {}
 
 -- The condition a spell's spam option adds to its casts, or nil for spells without one. Stealth toggles
 -- off when cast again, so a stealth spell casts only while not stealthed. For a class with forms (Druids),
--- a shapeshift spell on the stance bar casts only while not in that form, since casting it again shifts
--- back out. A Warrior stance gets none: casting it again does nothing. A toggle spell, such as Auto Shot or
--- an aspect, gets NO_TOGGLE: it toggles off when cast again.
+-- a shapeshift spell on the stance bar gets RESHIFT, since casting it again shifts back out. A Warrior stance
+-- gets none: casting it again does nothing. A toggle spell, such as Auto Shot or an aspect, gets NO_TOGGLE:
+-- it toggles off when cast again.
 local function spamCondition(name)
     local c = classConfig()
     if c.isToggleSpell(name) then return NO_TOGGLE end
     if c.isStealthSpell(name) then return "nostealth" end
     if c.isChanneledSpell(name) then return "nochanneling:" .. name end
-    local slot = c.forms[1] and not c.hasStances and stanceSlot(name)
-    if slot then return "noform:" .. slot end
+    if c.forms[1] and not c.hasStances and stanceSlot(name) then return RESHIFT end
 end
 
 local function makeMacro(name, icon, unlearned, id)
@@ -1866,18 +1896,50 @@ end
 
 -- A config custom entry's body, and the spell its page button shows: the body as written and its
 -- #showtooltip spell, or what its body function returns (see Config.lua).
+-- A custom entry's choice ({title, choices = {...}, default}; see Config.lua), or nil when it has none or it
+-- is malformed.
+local function validChoice(entry)
+    local choice = entry.choice
+    if type(choice) ~= "table" or type(choice.choices) ~= "table" or #choice.choices == 0 then return nil end
+    return choice
+end
+
+local function choiceDefault(choice)
+    return choice.default or choice.choices[1]
+end
+
+-- The value picked for a custom macro's choice, by its name, or its default. A saved value no longer offered
+-- falls back to the default.
+local function pickedChoice(name, choice)
+    local saved = settings("customChoice")[name]
+    if saved ~= nil and tContains(choice.choices, saved) then return saved end
+    return choiceDefault(choice)
+end
+
 local function customBodyOf(entry)
     if type(entry.body) ~= "function" then return entry.body, nil end
-    local ok, body, spell = pcall(entry.body)
+    local choice = validChoice(entry)
+    local ok, body, spell = pcall(entry.body, choice and pickedChoice(entry.name, choice))
     if not ok then return nil end
     return body, type(spell) == "string" and spell or nil
 end
 
--- A config custom entry as a page macro. Its body is used as written (or built by its function), and it has
--- no options menu.
+-- The value picked for a custom macro's choice menu (see smb.hasOptions).
+function smb.customChoice(macro)
+    return pickedChoice(macro.name, macro.choice)
+end
+
+-- Picks a value in a custom macro's choice menu; the page's refresh rebuilds and rewrites the macro.
+function smb.setCustomChoice(macro, value)
+    settings("customChoice")[macro.name] = value ~= choiceDefault(macro.choice) and value or nil
+end
+
+-- A config custom entry as a page macro. Its body is used as written (or built by its function). Its only
+-- menu is its choice, when it has one.
 local function makeCustomMacro(entry, index, categoryRank, body, spell)
     return {
         name = entry.name,
+        choice = validChoice(entry),
         categoryRank = categoryRank,
         priority = index,
         category = entry.category or "Custom",
@@ -2254,6 +2316,13 @@ function smb.collectMacros()
             add(name, icon, nil, id)
         end
     end)
+    -- the race's learned racials, in the Racials section (see classConfig)
+    for _, racial in ipairs(learnedRacials()) do
+        if not seen[racial.name] then
+            seen[racial.name] = true
+            add(racial.name, racial.icon, nil, racial.id)
+        end
+    end
     -- the spells learned in the other spec, listed like learned ones, under their usual macro names
     local otherSpec = {}
     rememberLearnedSpells()
